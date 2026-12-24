@@ -1,0 +1,37 @@
+package:
+  name: connectrpc
+  build:
+    strict: true
+  dependencies:
+    - aff
+    - aff-promise
+    - argonaut-codecs
+    - argonaut-core
+    - arraybuffer-types
+    - arrays
+    - control
+    - effect
+    - either
+    - foldable-traversable
+    - foreign-object
+    - js-abort-controller
+    - maybe
+    - nullable
+    - numbers
+    - prelude
+    - protobuf
+    - record
+    - strings
+  test:
+    strict: true
+    main: Test.Main
+    dependencies:
+      - spec
+      - spec-node
+workspace:
+  packageSet:
+    registry: 87.3.1
+  extraPackages:
+    protobuf:
+      git: https://github.com/zero-deps/purescript-protobuf.git
+      ref: f590f5c4f0b24aaee62804de81808a8da0ed1d2d

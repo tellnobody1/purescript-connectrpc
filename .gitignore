@@ -1,0 +1,5 @@
+.DS_Store
+/.spago/
+/node_modules/
+/output/
+/.spec-results

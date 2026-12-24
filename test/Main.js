@@ -1,0 +1,6 @@
+"use strict"
+
+export const getFetch = () => globalThis.fetch
+export const setFetch = fetch => () => { globalThis.fetch = fetch }
+export const newRequest = url => init => () => new Request(url, init)
+export const bodyUsed = request => () => request.bodyUsed
