@@ -3,14 +3,16 @@ module Test.Main (main) where
 import Prelude
 import Connect (Failure, Method, failure, findDetail, withDetail)
 import Connect.Client (call, defaultOptions)
-import Connect.Http (Request, Response, status)
-import Connect.Server (timeoutMillis, unary)
+import Connect.Http (Request, Response, contentType, status)
+import Connect.Server (success, timeoutMillis, unary)
 import Control.Promise (Promise, fromAff)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Maybe (Maybe(..))
+import Data.Nullable (notNull)
 import Effect (Effect)
-import Effect.Aff (Aff, bracket, error, throwError)
+import Effect.Aff (message) as Aff
+import Effect.Aff (Aff, Milliseconds(..), attempt, bracket, delay, error, throwError)
 import Effect.Class (liftEffect)
 import Effect.Uncurried (EffectFn2, mkEffectFn2)
 import Foreign.Object (Object)
@@ -29,6 +31,8 @@ foreign import getFetch :: Effect Fetch
 foreign import setFetch :: Fetch -> Effect Unit
 foreign import newRequest :: String -> Init -> Effect Request
 foreign import bodyUsed :: Request -> Effect Boolean
+foreign import hostResponse :: Int -> Effect Response
+foreign import setResponseHeader :: Response -> String -> String -> Effect Unit
 
 baseUrl :: String
 baseUrl = "https://example.test"
@@ -84,6 +88,28 @@ main = runSpecAndExitProcess [ consoleReporter ] $ describe "Unary Connect" do
           findDetail "example.Field" codec actual `shouldEqual` Just { text: "id" }
           findDetail "example.Other" codec actual `shouldEqual` Nothing
 
+  it "preserves HTTP status when a host sends a non-Connect error" do
+    withServer (const (liftEffect (hostResponse 401))) do
+      result <- call options echo { text: "" }
+      result `shouldEqual` Left (failure 401 "unknown" "")
+
+  it "rejects incorrect content types and malformed success messages" do
+    let check response reason = withServer (const (liftEffect response)) do
+          result <- attempt (call options echo { text: "" })
+          case result of
+            Right _ -> fail "Expected a protocol error"
+            Left err -> Aff.message err `shouldEqual` reason
+    check (hostResponse 200) "Expected a binary Connect response"
+    check (success (fromArray [])) "Invalid protobuf response"
+
+  it "reads the response content type when the effect runs" do
+    response <- liftEffect (hostResponse 200)
+    let readType = liftEffect (contentType response)
+    liftEffect (setResponseHeader response "Content-Type" "text/plain")
+    readType >>= shouldEqual (notNull "text/plain")
+    liftEffect (setResponseHeader response "Content-Type" "application/proto")
+    readType >>= shouldEqual (notNull "application/proto")
+
   it "authorizes before reading or decoding a body" do
     request <- post headers
     let denied = pure (Left (failure 401 "unauthenticated" "Sign in"))
@@ -106,6 +132,12 @@ main = runSpecAndExitProcess [ consoleReporter ] $ describe "Unary Connect" do
     let reject path reason = if path == "text" then invalid path reason else failure 500 "internal" "Wrong path"
     unary echo reject (pure (Right unit)) (\_ _ -> throwError (error "Reached handler")) request >>= expectStatus 400
     liftEffect (bodyUsed request) >>= shouldEqual true
+
+  it "runs authorization within the deadline" do
+    request <- post (Object.insert "Connect-Timeout-Ms" "5" headers)
+    let authorize = delay (Milliseconds 500.0) $> Right unit
+    unary echo invalid authorize (\_ -> pure <<< Right) request >>= expectStatus 504
+    liftEffect (bodyUsed request) >>= shouldEqual false
 
   it "validates deadlines and clamps the timer delay" do
     timeoutMillis "0" `shouldEqual` Just 0.0
