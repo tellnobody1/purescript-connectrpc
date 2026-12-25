@@ -18,7 +18,7 @@ workspace:
       ref: <commit-sha>
     protobuf:
       git: https://github.com/zero-deps/purescript-protobuf.git
-      ref: f590f5c4f0b24aaee62804de81808a8da0ed1d2d
+      ref: b786ea9452551dddd7336368953b2ed50e07d3e7
 ```
 
 ## Call and serve a method
