@@ -1,8 +1,9 @@
-module Connect.Client (Options, defaultOptions, call) where
+module Connect.Client (Options, defaultOptions, call, serverStream) where
 
 import Prelude
-import Connect (Failure, Method, Result, failure)
-import Connect.Http (Response, contentType, mediaType, readText, request, status)
+import Connect (Failure, Method, ServerStreamMethod(..), Result, failure)
+import Connect.Envelope as Envelope
+import Connect.Http (Response, contentType, mediaType, readText, withRequest, status)
 import Control.Promise (Promise, toAffE)
 import Data.Argonaut.Core (Json)
 import Data.Argonaut.Decode (decodeJson, fromJsonString)
@@ -16,8 +17,8 @@ import Effect.Aff (Aff, catchError, error, throwError)
 import Effect.Class (liftEffect)
 import Foreign.Object (Object)
 import Foreign.Object as Object
-import Proto.Message (encode)
-import Proto.Uint8Array (fromArrayBuffer)
+import Proto.Message (Message, encode)
+import Proto.Uint8Array (Uint8Array, fromArrayBuffer)
 
 type Options =
   { baseUrl :: String
@@ -42,28 +43,51 @@ readFailure httpStatus response = catchError read (const (pure unknown))
     text <- readText response
     pure case fromJsonString text of
       Left _ -> unknown
-      Right (body :: ErrorBody) ->
-        { status: httpStatus, code: body.code, message: fromMaybe "" body.message
-        , details: mapMaybe (hush <<< decodeJson) (fromMaybe [] body.details) }
+      Right body -> toFailure httpStatus body
+
+toFailure :: Int -> ErrorBody -> Failure
+toFailure httpStatus body =
+  { status: httpStatus, code: body.code, message: fromMaybe "" body.message
+  , details: mapMaybe (hush <<< decodeJson) (fromMaybe [] body.details) }
+
+post :: forall a. Options -> String -> String -> Uint8Array -> (Response -> Aff (Result a)) -> Aff (Result a)
+post options path mime body consume = do
+  let base = Object.union
+        (Object.fromHomogeneous { "Content-Type": mime, "Connect-Protocol-Version": "1" })
+        options.headers
+      headers = if options.timeout == 0 then base else Object.insert "Connect-Timeout-Ms" (show options.timeout) base
+      init = { method: "POST", mode: "same-origin", cache: "no-store", redirect: "error", headers, body }
+  withRequest (options.baseUrl <> path) init options.timeout \response -> do
+    code <- liftEffect (status response)
+    liftEffect (options.onStatus code)
+    if code /= 200 then Left <$> readFailure code response
+    else do
+      actual <- liftEffect (contentType response)
+      unless ((mediaType <$> toMaybe actual) == Just mime) $
+        throwError (error "Expected a binary Connect response")
+      consume response
+
+decode :: forall a. Message a -> Uint8Array -> Aff a
+decode codec bytes = case toMaybe (codec.decode bytes) of
+  Nothing -> throwError (error "Invalid protobuf response")
+  Just value -> pure value
 
 call :: forall a b. Options -> Method a b -> a -> Aff (Result b)
 call options method input = do
-  let base = Object.union
-        (Object.fromHomogeneous { "Content-Type": "application/proto", "Connect-Protocol-Version": "1" })
-        options.headers
-      headers = if options.timeout == 0 then base else Object.insert "Connect-Timeout-Ms" (show options.timeout) base
   body <- encode method.input input
-  response <- request (options.baseUrl <> method.path)
-    { method: "POST", mode: "same-origin", cache: "no-store", redirect: "error", headers, body }
-    options.timeout
-  code <- liftEffect (status response)
-  liftEffect (options.onStatus code)
-  if code /= 200 then Left <$> readFailure code response
-  else do
-    mime <- liftEffect (contentType response)
-    unless ((mediaType <$> toMaybe mime) == Just "application/proto") $
-      throwError (error "Expected a binary Connect response")
+  post options method.path "application/proto" body \response -> do
     bytes <- fromArrayBuffer <$> toAffE (arrayBuffer response)
-    case toMaybe (method.output.decode bytes) of
-      Nothing -> throwError (error "Invalid protobuf response")
-      Just value -> pure (Right value)
+    Right <$> decode method.output bytes
+
+-- Deliver messages sequentially. The final JSON envelope carries the RPC outcome,
+-- even when the HTTP status was 200 and earlier messages were successful.
+serverStream :: forall a b. Options -> ServerStreamMethod a b -> a -> (b -> Aff Unit) -> Aff (Result Unit)
+serverStream options (ServerStreamMethod method) input onMessage = do
+  body <- Envelope.frame <$> encode method.input input
+  post options method.path "application/connect+proto" body \response -> do
+    text <- Envelope.consume response (decode method.output >=> onMessage)
+    case fromJsonString text of
+      Left _ -> throwError (error "Invalid Connect end stream")
+      Right (end :: { error :: Maybe ErrorBody }) -> pure case end.error of
+        Nothing -> Right unit
+        Just err -> Left (toFailure 200 err)

@@ -14,6 +14,7 @@
             "control",
             "effect",
             "either",
+            "encoding",
             "foldable-traversable",
             "foreign-object",
             "js-abort-controller",
@@ -23,11 +24,13 @@
             "prelude",
             "protobuf",
             "record",
-            "strings"
+            "strings",
+            "tailrec"
           ]
         },
         "test": {
           "dependencies": [
+            "refs",
             "spec",
             "spec-node"
           ]

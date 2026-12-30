@@ -8,14 +8,16 @@ export function methodsOf(schema) {
 export function connect(schema, { use, name, lines }) {
   const seen = new Set()
   for (const rpc of methodsOf(schema)) {
-    if (rpc.methodKind !== "unary") throw new Error("Expected unary RPC: " + rpc.name)
+    const streaming = rpc.methodKind === "server_streaming"
+    if (!streaming && rpc.methodKind !== "unary") throw new Error("Unsupported RPC kind: " + rpc.methodKind)
     if (seen.has(rpc.localName)) throw new Error("Duplicate method name: " + rpc.localName)
     seen.add(rpc.localName)
-    use("Connect", "Method")
+    const type = streaming ? "ServerStreamMethod" : "Method"
+    use("Connect", streaming ? "ServerStreamMethod(..)" : "Method")
     const input = name(rpc.input)
     const output = name(rpc.output)
-    lines.push(rpc.localName + " :: Method " + input + " " + output,
-      rpc.localName + ' = { path: "/' + rpc.parent.typeName + "/" + rpc.name +
+    lines.push(rpc.localName + " :: " + type + " " + input + " " + output,
+      rpc.localName + " = " + (streaming ? "ServerStreamMethod " : "") + '{ path: "/' + rpc.parent.typeName + "/" + rpc.name +
       '", input: msg' + input + ", output: msg" + output + " }", "")
   }
 }

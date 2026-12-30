@@ -1,6 +1,6 @@
 # purescript-connectrpc
 
-Unary Connect RPC over the Fetch API for PureScript. Requests and successful responses use binary protobuf. Failures carry an HTTP status, a Connect code, a message and optional typed protobuf details. The server supports identity encoding. Streaming, compression and JSON message codecs are outside this package's scope.
+PureScript clients for unary and server-streaming Connect RPCs over Fetch, plus a unary server. Requests and successful responses use binary protobuf. Failures carry an HTTP status, a Connect code, a message and optional typed protobuf details. The package supports identity encoding. Compression, client streaming, bidirectional streaming and JSON message codecs are outside its scope.
 
 ## Install from GitHub
 
@@ -55,6 +55,25 @@ Route POST requests for `echo.path` to `serve`. The second argument to `unary` m
 
 The client defaults to the current origin, no timeout and no additional headers. Set `baseUrl` without a trailing slash, `headers`, `timeout` in milliseconds or an `onStatus` effect. Browser requests use same-origin mode and reject redirects. HTTP failures return `Left` even if the host sends no Connect body. Transport and decoding errors fail in `Aff`.
 
+## Watch a server stream
+
+For an RPC returning `stream Text`, the generator provides a `ServerStreamMethod`. Use it with `serverStream` and an asynchronous callback. This example reuses the codec above.
+
+```purescript
+import Connect (ServerStreamMethod(..))
+import Connect.Client (serverStream)
+
+watch :: ServerStreamMethod Text Text
+watch = ServerStreamMethod { path: "/example.Chat/Watch", input: codec, output: codec }
+
+listen :: (Text -> Aff Unit) -> Aff (Result Unit)
+listen = serverStream defaultOptions watch { text: "news" }
+```
+
+The client sends one framed protobuf request and awaits each callback before delivering the next message. It accepts uncompressed response envelopes smaller than 64 MiB. The final [Connect envelope](https://connectrpc.com/docs/protocol/#streaming-response) determines the outcome. A clean end returns `Right unit`. A server-reported error returns `Left` with HTTP status 200. Truncation, malformed frames and callback errors fail the `Aff`.
+
+To unsubscribe, cancel the fiber running `serverStream`. This aborts Fetch even if headers have yet to arrive and releases the response reader. Leave `timeout` at zero for a subscription with no deadline. A positive timeout applies to the entire request and uses `AbortSignal.any` and `AbortSignal.timeout`.
+
 ## Generate bindings
 
 Use [purescript-protobuf](https://github.com/zero-deps/purescript-protobuf) to read an Edition 2026 descriptor set and pass the `connect` extension as its service generator. With Bun and `@bufbuild/protobuf` installed, import these files from the pinned Spago package directories.
@@ -67,7 +86,7 @@ const { schema } = readSchema("chat.pb", "chat.proto")
 const source = generate(schema, { moduleName: "Example.Chat", service: connect })
 ```
 
-Each method generates a binding named after the RPC in lower camel case. Streaming and duplicate method names are rejected. The optional `codegen/interop.mjs` test helpers use `@connectrpc/connect` and `@connectrpc/connect-web` in the consuming project's test environment to check a running server against the original descriptor.
+Each method generates a binding named after the RPC in lower camel case. The generator rejects methods with streaming requests and duplicate method names. The optional `codegen/interop.mjs` test helpers use `@connectrpc/connect` and `@connectrpc/connect-web` in the consuming project's test environment to check a running server against the original descriptor.
 
 ## Build and test
 

@@ -1,5 +1,5 @@
 module Connect
-  ( Method, Detail, Failure, Result, failure, withDetail, findDetail
+  ( Method, ServerStreamMethod(..), Detail, Failure, Result, failure, withDetail, findDetail
   ) where
 
 import Prelude
@@ -11,6 +11,7 @@ import Proto.Base64 as Base64
 import Proto.Message (Message)
 
 type Method a b = { path :: String, input :: Message a, output :: Message b }
+newtype ServerStreamMethod a b = ServerStreamMethod (Method a b)
 type Detail = { type :: String, value :: String }
 type Failure = { status :: Int, code :: String, message :: String, details :: Array Detail }
 type Result a = Either Failure a

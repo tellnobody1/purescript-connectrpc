@@ -12,6 +12,7 @@ package:
     - control
     - effect
     - either
+    - encoding
     - foldable-traversable
     - foreign-object
     - js-abort-controller
@@ -22,10 +23,12 @@ package:
     - protobuf
     - record
     - strings
+    - tailrec
   test:
     strict: true
     main: Test.Main
     dependencies:
+      - refs
       - spec
       - spec-node
 workspace:

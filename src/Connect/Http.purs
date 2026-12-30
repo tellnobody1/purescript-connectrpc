@@ -1,5 +1,5 @@
 module Connect.Http
-  ( Request, Response, request, readHeader, status, readText, contentType, mediaType
+  ( Request, Response, request, withRequest, readHeader, status, readText, contentType, mediaType
   ) where
 
 import Prelude
@@ -10,7 +10,7 @@ import Data.Nullable (Nullable)
 import Data.String (Pattern(..), split, toLower, trim)
 import Effect (Effect)
 import Effect.AbortController as Abort
-import Effect.Aff (Aff)
+import Effect.Aff (Aff, bracket)
 import Effect.Class (liftEffect)
 import Prim.Row (class Lacks)
 import Record (insert)
@@ -29,6 +29,18 @@ request url options 0 = toAffE (fetchImpl url options)
 request url options timeout = do
   signal <- liftEffect (Abort.newDelay timeout)
   toAffE (fetchImpl url (insert (Proxy :: Proxy "signal") signal options))
+
+foreign import anySignal :: Array Abort.AbortSignal -> Effect Abort.AbortSignal
+
+-- Keep the controller alive through body consumption, including cancellation while awaiting headers.
+withRequest :: forall r a. Lacks "signal" r =>
+  String -> Record r -> Int -> (Response -> Aff a) -> Aff a
+withRequest url options timeout consume = bracket (liftEffect Abort.new) (liftEffect <<< Abort.abort) \controller -> do
+  let signal = Abort.signal controller
+  combined <- if timeout == 0 then pure signal else liftEffect do
+    deadline <- Abort.newDelay timeout
+    anySignal [ signal, deadline ]
+  toAffE (fetchImpl url (insert (Proxy :: Proxy "signal") combined options)) >>= consume
 
 readText :: Response -> Aff String
 readText = toAffE <<< textImpl
